@@ -1,0 +1,73 @@
+{
+  "how": "Written by hand, then run through the same checks and sandbox as a real hunt. No model wrote it.",
+  "folder": "billing",
+  "read": "Both files in billing, the README and the tests.",
+  "claims": [
+    {
+      "title": "Splitting an invoice loses the cents that don't divide evenly",
+      "file": "billing/invoices.py",
+      "function": "split_evenly",
+      "line": 16,
+      "happens": "Every share is rounded down and the remainder is dropped, so 100 between 3 people comes to 99.",
+      "expected": "The shares add up to the amount, as the function and the README promise.",
+      "path": [
+        {
+          "file": "billing/invoices.py",
+          "line": 15,
+          "code": "share = amount // people",
+          "what": "100 // 3 is 33; the remainder of 1 is dropped."
+        },
+        {
+          "file": "billing/invoices.py",
+          "line": 16,
+          "code": "return [share] * people",
+          "what": "Three shares of 33 come to 99."
+        }
+      ],
+      "reproduction": "python3 - <<'PY'\nfrom billing.invoices import split_evenly\n\nshares = split_evenly(100, 3)\nif sum(shares) != 100:\n    print('BUG: 100 between 3 people is', shares, 'which adds up to', sum(shares))\nPY\n",
+      "bug": "bug-1f9ce9a09ab910680ac420c9",
+      "reason": "No caller hands out the remainder, and the README promises the shares add up.",
+      "status": "survived",
+      "proof": {
+        "ran": true,
+        "script": "python3 - <<'PY'\nfrom billing.invoices import split_evenly\n\nshares = split_evenly(100, 3)\nif sum(shares) != 100:\n    print('BUG: 100 between 3 people is', shares, 'which adds up to', sum(shares))\nPY",
+        "output": "BUG: 100 between 3 people is [33, 33, 33] which adds up to 99",
+        "path": [
+          {
+            "file": "billing/invoices.py",
+            "line": 15,
+            "code": "share = amount // people",
+            "what": "100 // 3 is 33; the remainder of 1 is dropped."
+          },
+          {
+            "file": "billing/invoices.py",
+            "line": 16,
+            "code": "return [share] * people",
+            "what": "Three shares of 33 come to 99."
+          }
+        ]
+      },
+      "not_proposed": "This code is made up, so there is nowhere to report it. In your repository you would be asked now."
+    },
+    {
+      "title": "half_price returns a wrong amount because of a double negation",
+      "file": "billing/refunds.py",
+      "function": "half_price",
+      "line": 7,
+      "happens": "Half of 5 is returned as 3, not 2.",
+      "expected": "Half of an amount in whole cents is rounded down.",
+      "path": [
+        {
+          "file": "billing/refunds.py",
+          "line": 7,
+          "code": "return -(-amount // 2)",
+          "what": "-5 // 2 is -3, so 5 becomes 3."
+        }
+      ],
+      "reproduction": "python3 -c \"from billing.refunds import half_price; print('BUG: half of 5 is', half_price(5))\"",
+      "bug": "bug-4b5ecb3fc6de2f60dbbe66a5",
+      "reason": "It rounds up on purpose: the function says an odd cent goes to the customer.",
+      "status": "disproved"
+    }
+  ]
+}

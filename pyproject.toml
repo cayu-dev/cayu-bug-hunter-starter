@@ -1,0 +1,62 @@
+[project]
+name = "cayu-bug-hunter-starter"
+version = "0.1.0"
+description = "An agent that hunts for real bugs in a GitHub repository, tries to disprove each one, and proposes issues for you to approve."
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["cayu[otel,postgres,server]==0.32.0"]
+
+# The test tools are in [dependency-groups].dev, which `uv sync` and `uv run`
+# install by default. This empty extra keeps `uv sync --extra dev` working for
+# tools that still run it.
+[project.optional-dependencies]
+dev = []
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.cayu]
+factory = "app:build_app"
+eval_target = "evals.agent:build_eval"
+
+# `cayu worker bug-hunter` hunts on a schedule (operations/workers.py).
+[tool.cayu.workers]
+bug-hunter = "operations.workers:run_worker"
+
+# One hunt at a time needs one process, not one per CPU.
+[tool.cayu.worker_processes]
+bug-hunter = 1
+
+# `cayu serve` alone requires CAYU_OPERATOR_USERNAME and CAYU_OPERATOR_PASSWORD (HTTP Basic auth).
+# `cayu serve --identity-proxy` needs neither: on this machine only, it signs in the person below, so that they can
+# approve. `cayu serve --dev` signs nobody in, and then Cayu shows nobody what waits for approval.
+[tool.cayu.serve]
+auth = "cayu.server.environment_auth:OPERATOR_BASIC_AUTH"
+routers = ["integrations.http:build_router"]
+ui = "web/static"
+
+[tool.cayu.serve.identity_proxy]
+default = "you"
+
+[[tool.cayu.serve.identity_proxy.people]]
+subject = "you"
+role = "admin"
+
+[tool.cayu.session_store]
+backend = "sqlite"
+path = "data/cayu.db"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.uv]
+cache-dir = ".cayu/uv-cache"
+
+[tool.cayu.scaffold]
+convention = 1
+preset = "agent"
+provider = "neutral"
+execution = "none"
+capabilities = ["approvals", "evals", "tasks", "web-app"]
+extensions = []
