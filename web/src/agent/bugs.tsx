@@ -33,6 +33,7 @@ const hunt = z.object({
   commit: z.string(),
   sample: z.boolean(),
   folder: z.string().nullable(),
+  no_source: z.boolean(),
   read: z.string().nullable(),
   problem: z.string().nullable(),
   not_asked_again: z.string().nullable(),
@@ -207,7 +208,7 @@ function BugsPage() {
               </AlertDescription>
             </Alert>
           ) : null}
-          <p className="text-sm text-muted-foreground">Hunts that found nothing changed are left out, except the last.</p>
+          <p className="text-sm text-muted-foreground">Hunts that had nothing to look at are left out, except the last.</p>
         </div>
       </AsyncContent>
     </div>
@@ -216,6 +217,14 @@ function BugsPage() {
 
 function HuntSection({ item }: { item: Hunt }) {
   const when = `${new Date(item.at).toLocaleString()}, at commit ${item.commit.slice(0, 12)}`;
+  if (item.no_source)
+    return (
+      <AppPageSection title="No source files found" description={when}>
+        <p className="max-w-prose">
+          Nothing was hunted in. The lists in <code>domain/code.py</code> say which files count and which folders are skipped. After you change them, hunt again.
+        </p>
+      </AppPageSection>
+    );
   if (item.folder === null)
     return (
       <AppPageSection title="Nothing changed" description={when}>
@@ -313,7 +322,8 @@ function ClaimCard({ item }: { item: Claim }) {
 }
 
 const Code = ({ text }: { text: string }) => <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">{text}</pre>;
-const left = ({ waiting, left_out }: Hunt) => {
+const left = ({ waiting, left_out, no_source }: Hunt) => {
+  if (no_source) return "It has no source files to hunt in.";
   if (waiting.length) return `${waiting.length} ${waiting.length === 1 ? "folder" : "folders"} still to look at.`;
-  return left_out.length ? "Every folder has been looked at, but not the files named below." : "Every folder has been looked at.";
+  return left_out.length ? "Every folder it hunts in has been looked at, but not the files named below." : "Every folder it hunts in has been looked at.";
 };

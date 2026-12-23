@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from configuration.bug_hunter import repository
-from domain.hunts import is_readable
+from domain.hunts import has_no_source, is_readable
 from operations.approvals import followed, waiting_for_a_person
 from operations.tasks import HUNT, hunting_in, is_report, new_hunt, newest_hunt, was_hunt
 
@@ -108,9 +108,15 @@ async def recent(app: CayuApp, skip: int = 0) -> dict[str, Any]:
 
 
 async def _hunt(app: CayuApp, task: Task, let_go: dict[str, str]) -> dict[str, Any]:
-    report = {key: value for key, value in (task.result or {}).items() if key not in ("looked_at", "let_go")}
+    report = {key: value for key, value in (task.result or {}).items() if key not in ("looked_at", "let_go", "lists")}
     report["claims"] = [{**claim, "answer": await _answer(app, claim, let_go)} for claim in report["claims"]]
-    return {"id": task.id, "at": task.updated_at.isoformat(), "example": None, **report}
+    return {
+        "id": task.id,
+        "at": task.updated_at.isoformat(),
+        "no_source": has_no_source(task.result or {}),
+        "example": None,
+        **report,
+    }
 
 
 async def _answer(app: CayuApp, claim: dict[str, Any], let_go: dict[str, str]) -> dict[str, Any] | None:

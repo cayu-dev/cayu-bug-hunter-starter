@@ -19,14 +19,17 @@ from cayu.sessions import InMemorySessionStore, RunOnceSessionNotFinished, Sessi
 from cayu.sessions.display import SessionTitleQuery
 from cayu.tasks import InMemoryTaskStore, TaskCreate, TaskQuery
 
+from domain import code
 from domain.claims import bug_id
-from domain.hunts import new_report
-from integrations.github import GitHubSource
+from domain.code import blob_id
+from domain.hunts import has_no_source, new_report
+from integrations.github import GitHubSource, NotReadable
 from operations.approvals import Proposal, latest, proposals, this_budget
 from operations.hunt import Hunt
 from operations.tasks import HUNT, ensure_schedule, last_result
 from operations.workers import hunt_now
 from planted import bug as planted, false_alarm, files
+from run import summary
 from sample.source import SampleSource
 from tools.bug_issue import OpenBugIssue
 
@@ -402,11 +405,61 @@ def test_when_nothing_changed_nothing_is_read_or_asked(make_app, github, source,
                 report = await Hunt(app, source(), turn, here).run(report)
             before = len(github.requests)
             idle = await Hunt(app, source(), "4", here).run(report)
-            return report, idle, github.requests[before:]
+            calls = github.requests[before:]
+            del report["lists"]  # As an earlier version saved it: nothing is hunted in again.
+            assert (await Hunt(app, source(), "5", here).run(report))["folder"] is None
+            return report, idle, calls
 
     report, idle, calls = asyncio.run(exercise())
     assert report["waiting"] == [] and idle["folder"] is None and idle["looked_at"] == report["looked_at"]
     assert len(provider.requests) == 4 and len(calls) == 2  # The default branch and its newest commit.
+
+
+def test_when_no_file_counts_as_source_it_says_so_until_the_lists_are_changed(
+    make_app, github, source, here, monkeypatch
+):
+    app, _ = make_app([NOTHING], github)
+    with_python = code.SOURCE_SUFFIXES
+    monkeypatch.setattr(code, "SOURCE_SUFFIXES", frozenset({".zig"}))
+
+    async def exercise():
+        async with app:
+            empty = await Hunt(app, source(), "0", here).run(None)
+            monkeypatch.setattr(code, "SOURCE_SUFFIXES", with_python)
+            return empty, await Hunt(app, source(), "1", here).run(empty)  # At the same commit.
+
+    empty, then = asyncio.run(exercise())
+    assert has_no_source(empty) and "No source files found" in summary(empty)
+    assert then["folder"] == "api" and not has_no_source(then)
+
+
+def test_after_a_rate_limit_the_next_hunt_goes_on_with_what_is_missing(make_app, github, source, here, tmp_path):
+    app, _ = make_app([NOTHING], github)
+    blobs = f"/repos/{REPOSITORY}/git/blobs/"
+    wanted = sorted({blob_id(data) for data in files().values()})
+    # Two files with the same text are fetched once and are still two. What the cache holds wrongly isn't here.
+    [again, *_] = [data for data in files().values() if blob_id(data) == wanted[0]]
+    github.set_file(REPOSITORY, "again.txt", again, ref="main")
+    paths = [blob_id(data) for data in [*files().values(), again]]
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / wanted[-1]).write_bytes(b"something else")
+    github.rate_limit("GET", blobs + wanted[-1], retry_after=3600)
+
+    async def exercise():
+        async with app:
+            with pytest.raises(NotReadable) as limited:
+                await Hunt(app, source(), "0", here).run(None)
+            kept = {path.name for path in (tmp_path / "blobs").iterdir() if blob_id(path.read_bytes()) == path.name}
+            before = len(github.requests)
+            report = await Hunt(app, source(), "1", here).run(None)
+            return str(limited.value), kept, report, [call.path for call in github.requests[before:]]
+
+    said, kept, report, calls = asyncio.run(exercise())
+    here_now = sum(blob in kept for blob in paths)
+    assert here_now > len(kept) and f"{here_now} of {len(paths)} files are here, and the next hunt goes on with the rest." in said
+    assert report["folder"] == "api" and report["problem"] is None
+    fetched = [path.removeprefix(blobs) for path in calls if path.startswith(blobs)]
+    assert sorted(fetched) == [blob for blob in wanted if blob not in kept]
 
 
 def test_where_issues_are_turned_off_it_says_so_and_asks_nobody(make_app, github, source, here, monkeypatch):

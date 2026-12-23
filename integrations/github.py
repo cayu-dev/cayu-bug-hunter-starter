@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from cayu.connections import MAX_BODY_BYTES
-from cayu.connectors.github import GitHubClient, connections_from_environment
+from cayu.connectors.github import GitHubClient, GitHubRateLimited, connections_from_environment
 from cayu.connectors.github.client import RAW_MEDIA_TYPE
 
 from domain.code import Code, Tree, blob_id
@@ -75,8 +75,26 @@ class GitHubSource:
 
         self._cache.mkdir(parents=True, exist_ok=True)
         wanted = sorted(set(tree.blobs.values()))
-        # The client itself limits how many of these are under way at once.
-        contents = dict(zip(wanted, await asyncio.gather(*(self._blob(blob) for blob in wanted)), strict=True))
+        try:
+            # The client itself limits how many of these are under way at once. The first failure stops the rest.
+            async with asyncio.TaskGroup() as group:
+                reads = [group.create_task(self._blob(blob)) for blob in wanted]
+        except ExceptionGroup as failed:
+            # Anything else that went wrong isn't mended by waiting, so it is said first.
+            others = [error for error in failed.exceptions if not isinstance(error, GitHubRateLimited)]
+            if others:
+                raise others[0] from None
+            got = {
+                blob
+                for blob, read in zip(wanted, reads, strict=True)
+                if not read.cancelled() and read.exception() is None
+            }
+            here = sum(blob in got for blob in tree.blobs.values())
+            raise NotReadable(
+                f"GitHub takes no more requests for now. {here} of {len(tree.blobs)} files are here, and the next hunt "
+                "goes on with the rest."
+            ) from failed.exceptions[0]
+        contents = {blob: read.result() for blob, read in zip(wanted, reads, strict=True)}
         for old in self._cache.iterdir():
             if old.name not in contents:
                 old.unlink(missing_ok=True)

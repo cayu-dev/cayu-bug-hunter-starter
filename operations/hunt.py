@@ -29,7 +29,7 @@ from domain.claims import (
     shown_by,
     verdict_schema,
 )
-from domain.code import Code, Tree, folder_of, folders, is_source, looked, waiting
+from domain.code import Code, Tree, folder_of, folders, is_source, lists_digest, looked, waiting
 from domain.hunts import new_report
 from domain.report import issue_body
 from integrations.github import GitHubSource
@@ -74,7 +74,10 @@ class Hunt:
         let_go = {p.session_id: let_go[p.session_id] for p in raised.values() if p.session_id in let_go}
         unanswered = [p for p in raised.values() if p.ask_again and p.session_id not in let_go]
         report = new_report(source.repository, commit, source.is_sample) | {"looked_at": looked_at, "let_go": let_go}
-        if previous and previous["commit"] == commit and not previous["waiting"] and not unanswered:
+        # Not in `new_report`: a hunt saved without it can still be read, and then the files are only listed once more.
+        report["lists"] = lists_digest()
+        same_code = previous and previous["commit"] == commit and previous.get("lists") == report["lists"]
+        if same_code and not previous["waiting"] and not unanswered:
             return report | {"left_out": previous["left_out"]}
 
         tree = await source.tree(commit)

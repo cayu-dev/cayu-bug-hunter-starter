@@ -14,6 +14,7 @@ from cayu.tasks import TaskCreate, TaskQuery, TaskStatus
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
+from domain import code
 from domain.hunts import new_report
 from integrations.http import build_router
 from integrations.http.hunts import SHOWN
@@ -23,6 +24,7 @@ from operations.tasks import HUNT, ensure_schedule, last_result, new_hunt
 from operations.workers import hunt_handler, hunt_now
 from planted import bug as planted
 from sample.source import SampleSource
+from test_agent import NOTHING
 
 pytestmark = pytest.mark.usefixtures("project")
 
@@ -46,6 +48,21 @@ def test_the_page_shows_the_example_apart_from_the_hunt(make_app):
         [hunt] = client.get("/app/hunts").json()["hunts"]
     assert hunt["sample"] and hunt["claims"] == [] and hunt["problem"]
     assert "No model wrote it" in hunt["example"]["how"] and "looked_at" not in hunt
+
+
+def test_the_page_tells_no_source_files_from_nothing_changed(make_app, monkeypatch):
+    app, _ = make_app([NOTHING] * 4)
+    with_python = code.SOURCE_SUFFIXES
+    monkeypatch.setattr(code, "SOURCE_SUFFIXES", frozenset({".zig"}))
+    with client_of(app) as client:
+        client.portal.call(hunt_now, app)
+        [hunt] = client.get("/app/hunts").json()["hunts"]
+        assert hunt["folder"] is None and hunt["no_source"]
+        monkeypatch.setattr(code, "SOURCE_SUFFIXES", with_python)
+        for _ in range(5):
+            client.portal.call(hunt_now, app)
+        latest = client.get("/app/hunts").json()["hunts"][0]
+    assert latest["folder"] is None and not latest["no_source"]
 
 
 def test_hunting_now_queues_one_hunt_and_shows_it_until_it_ends(make_app):

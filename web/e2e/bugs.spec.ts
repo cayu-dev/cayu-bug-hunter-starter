@@ -19,6 +19,7 @@ test("what needs an answer comes first", async ({ page }) => {
     commit: "c".repeat(40),
     sample: false,
     folder: "shop",
+    no_source: false,
     read: "All of it.",
     problem: null,
     not_asked_again: null,
@@ -38,4 +39,31 @@ test("what needs an answer comes first", async ({ page }) => {
   await expect(page.getByText("1 bug waits for your answer")).toBeVisible();
   await expect(page.getByText("made up")).toHaveCount(0);
   await expect(page.locator("[data-slot=card-title]")).toHaveText(["A bug", "Answered", "Not a bug"]);
+});
+
+test("a repository without source files isn't one where nothing changed", async ({ page }) => {
+  const hunt = {
+    id: "one",
+    at: "2030-01-01T00:00:00Z",
+    repository: "example/shop",
+    commit: "c".repeat(40),
+    sample: false,
+    folder: null,
+    no_source: true,
+    read: null,
+    problem: null,
+    not_asked_again: null,
+    left_out: [],
+    waiting: [],
+    example: null,
+    claims: [],
+  };
+  await page.route("**/app/hunts*", (route) =>
+    route.fulfill({ json: { hunts: [hunt], older: null, hunting: false, sample: false, waiting: 0, last: "one", problem: null } }),
+  );
+  await page.goto("/");
+  await expect(page.getByText("No source files found")).toBeVisible();
+  await expect(page.getByText("It has no source files to hunt in.")).toBeVisible();
+  await expect(page.getByText("Nothing changed")).toHaveCount(0);
+  await expect(page.getByText("has been looked at")).toHaveCount(0);
 });

@@ -6,6 +6,7 @@ import asyncio
 import sys
 
 from app import build_app
+from domain.hunts import has_no_source
 from operations.workers import hunt_now
 
 
@@ -18,7 +19,10 @@ def summary(report: dict) -> str:
     if report["left_out"]:
         lines.append(f"Never looked at (links, submodules or too large to read): {', '.join(report['left_out'])}")
     if report["folder"] is None:
-        return "\n".join([*lines, "Nothing changed since the last hunt, so there was nothing to do."])
+        nothing = "Nothing changed since the last hunt, so there was nothing to do."
+        if has_no_source(report):
+            nothing = "No source files found, so nothing was hunted in. The lists in domain/code.py say which files count."
+        return "\n".join([*lines, nothing])
     lines.append(f"Hunted in: {report['folder']}")
     claims = report["claims"]
     if report["problem"]:

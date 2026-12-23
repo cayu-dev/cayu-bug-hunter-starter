@@ -71,7 +71,9 @@ page and the worker the same file: a question asked under other settings can't b
 1. **A model.** `CAYU_PROVIDER` and that provider's key. Try it on the made-up shop first.
 2. **Docker**, running. Your code runs in a container, never on your machine itself.
 3. **Your repository.** `BUG_HUNTER_REPOSITORY`, and a `GITHUB_TOKEN` for that repository alone that can read its contents
-   and write its issues.
+   and write its issues. The first hunt asks GitHub once for each different file, and a personal token gets
+   [5,000 requests an hour](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). In a larger
+   repository that hunt stops and says so. What it got is kept, and the next hunt goes on with the rest.
 4. **What your code needs to run.** The sandbox has plain Python and no network. For anything else, build an image
    ([how](recipes/another-language.md)).
 

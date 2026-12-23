@@ -33,6 +33,8 @@ Also whether old bugs are there or in GitHub: the agent compares with them so th
 4. **Compare with it.** `issues()` in `integrations/github.py` gives the known bugs. Return the tracker's, or both, each as
    `{"id", "state", "title", "text"}` with an id that is the same every time. `names` in
    `_already_known` takes an id without a `#` for an earlier question, so change that if yours look like `ENG-12`. Read closed ones too, and all pages.
+   `text` has to hold the bug's id (`args["bug"]`), so add it there if you keep it in a label or a field. By that the program
+   knows its own issue. Without it, a bug whose approval was cut short counts as reported by someone else and is let go.
    When reading fails, let it raise: the hunt then asks nobody, instead of asking about a bug you have.
 5. `takes_issues()` asks whether GitHub issues are turned on. Return `None`, or ask the tracker.
 6. The report is Markdown, and `domain/report.py` writes it. If the tracker wants another format, change it there, and
@@ -43,8 +45,8 @@ Also whether old bugs are there or in GitHub: the agent compares with them so th
 ## Test it without an account
 
 Give the tool a fake client, as `OpenBugIssue(github.client())` does in `tests/conftest.py`. Test that approving opens
-one issue with exactly the text that was shown, that carrying it out twice opens one, and that nobody is asked while
-the tracker can't be read.
+one issue with exactly the text that was shown, that carrying it out twice opens one, that `issues()` gives it back with the
+bug's id in `text`, and that nobody is asked while the tracker can't be read.
 
 ## With the real one
 

@@ -17,6 +17,12 @@ def new_report(repository: str, commit: str, sample: bool) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def has_no_source(report: dict[str, Any]) -> bool:
+    """Whether the hunt found no file to hunt in. Otherwise it looked at a folder, or remembers those it looked at."""
+
+    return report["folder"] is None and not report["looked_at"]
+
+
 def is_readable(saved: dict[str, Any]) -> bool:
     """Whether this version of the agent saved it. One saved before `new_report` or a claim got another field counts
     as no hunt at all, so nothing has to be converted: the next hunt starts from the beginning."""

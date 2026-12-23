@@ -115,6 +115,13 @@ def is_source(path: str) -> bool:
     return not stem.startswith("test_") and not stem.endswith(("_test", ".test", ".spec", ".min", ".d"))
 
 
+def lists_digest() -> str:
+    """It changes when the lists above do, so that the next hunt looks again at which files count."""
+
+    lists = (sorted(SOURCE_SUFFIXES), sorted(SKIPPED_FOLDERS), SKIPPED_PATHS)
+    return hashlib.sha256(repr(lists).encode()).hexdigest()[:16]
+
+
 def folders(tree: Tree) -> dict[str, str]:
     """Each folder with source files directly in it, and a digest that changes when they do."""
 

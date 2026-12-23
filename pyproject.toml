@@ -1,6 +1,6 @@
 [project]
 name = "cayu-bug-hunter-starter"
-version = "0.1.0"
+version = "0.1.1"
 description = "An agent that hunts for real bugs in a GitHub repository, tries to disprove each one, and proposes issues for you to approve."
 license = "Apache-2.0"
 requires-python = ">=3.11"

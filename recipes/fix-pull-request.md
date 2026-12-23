@@ -28,6 +28,31 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
    TEST_COMMAND: str | None = "python3 -m pytest -q --junitxml=test-report.xml"
    ```
 
+   Some tools need more than an option:
+
+   - **Node's own runner:** `node --test --test-reporter=junit --test-reporter-destination=test-report.xml`.
+   - **Go** has no such report. Put [gotestsum](https://github.com/gotestyourself/gotestsum) in the image and use
+     `gotestsum --junitfile test-report.xml ./...`. A Go test counts only if what it prints compares: `got 3, want 2`,
+     `Page() = 3, want 2`, or `Equal` of testify. `t.Fatal(err)`, other words and a panic prove nothing, as they may come
+     from something that only the fix brings. Say in `guidance.md` how new tests should put it. If yours use other words,
+     change `_go_compared` in step 2, and try it with a test that only fails to open a file.
+   - **RSpec** needs the gem `rspec_junit_formatter`: `rspec --format RspecJunitFormatter --out test-report.xml`.
+   - **Maven** writes a report for each class. Put them together, and keep the status of the tests:
+
+     ```python
+     TEST_COMMAND: str | None = (
+         "mvn -q -o -Dmaven.repo.local=/m2 -Daether.syncContext.named.factory=noop test; status=$?; "
+         "(echo '<all>'; find . -path '*/surefire-reports/TEST-*.xml' -exec sed 's/<?xml[^>]*>//' {} +; echo '</all>')"
+         " > test-report.xml; exit $status"
+     )
+     ```
+
+     Gradle also writes one for each class, by default in a folder under `build/test-results/`. The same should work with
+     `*/test-results/*/TEST-*.xml`, but this wasn't tried.
+
+   Then run one test that fails on an assertion and one that fails on something else, and see that `ended` and `ASSERTION`
+   in step 2 tell them apart.
+
    The tests you have give the model one answer for each session, and a fix is one more. Turn fixes off for them, at the
    end of `_no_settings` in `tests/conftest.py`: `monkeypatch.setattr("configuration.bug_hunter.TEST_COMMAND", None)`.
 
@@ -49,8 +74,14 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
    from domain.code import Code
 
    REPORT = "test-report.xml"
-   # How a failed assertion starts. Tried with pytest only: run one failing test of yours and check, or change it.
-   ASSERTION = re.compile(r"assert\b|AssertionError|Failed: DID NOT RAISE|(Error: )?expect")
+   # What a failed assertion says. Tried with these only: run one failing test of yours and check, or change it. Don't
+   # look for "assert" or "expect" on any line: a report also quotes the test's code, whatever it failed on.
+   ASSERTION = re.compile(
+       r"\A(assert\b|AssertionError|Failed: DID NOT RAISE|(Error: )?expect)"  # pytest, Vitest, Jest, RSpec
+       r"|^org\.opentest4j\.AssertionFailedError: .* ==> expected: (?!not <null>)"  # JUnit, with words of your own
+       r"|^ +cause: AssertionError \[ERR_ASSERTION\]: (?!ifError got|Got unwanted)",  # node:test
+       re.MULTILINE,
+   )
 
 
    def no_fix(why: str) -> dict[str, Any]:
@@ -94,11 +125,39 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
        found = {}
        for case in cases:
            how = next((one for one in case if one.tag in ("failure", "error", "skipped")), None)
-           said = "" if how is None else how.get("message") or how.text or ""
+           said = ""
+           if how is not None:
+               message = (how.get("message") or "").strip()
+               # gotestsum writes only "Failed" there. What went wrong is in the text.
+               said = f"{'' if message == 'Failed' else message}\n{how.text or ''}".strip()
            name = f"{case.get('classname')} {case.get('name')}"
            if name not in found or found[name][0] == "passed":  # Of two with one name, the one that went wrong counts.
                found[name] = ("passed" if how is None else how.tag, said)
        return found
+
+
+   def _go_compared(said: str) -> bool:
+       """Go has no assertions: a test only prints where it stopped and some words. So each thing it printed has to
+       compare what it got with what it wanted, as `got 3, want 2` or testify's Equal does. An error or nil is no
+       comparison, as a file that isn't there gives those too."""
+
+       entries = re.split(r"^ {4,}[\w.-]+\.go:\d+: ", said, flags=re.MULTILINE)[1:]
+       for entry in entries:
+           # The first line, and the values that testify puts on lines of their own.
+           words = " ".join([entry.partition("\n")[0], *re.findall(r"^\s+(?:expected|actual +): .*", entry, re.MULTILINE)])
+           both = re.search(r"\b(got|actual)\b", words) and re.search(r"\b(want|wanted|expected)\b", words)
+           if not (both or re.search(r" = .*\bwant\b", words)) or re.search(r"\bnil\b|\berr|error", words, re.IGNORECASE):
+               return False
+       return bool(entries) and re.search(r"^panic: ", said, re.MULTILINE) is None
+
+
+   def _tells_why(said: str, shown: str) -> bool:
+       """Whether a test failed on an assertion, or on the error that the bug's script printed."""
+
+       first = said.partition("\n")[0]
+       # A single word, such as the name of an error without a message, is a part of many other errors.
+       own = re.fullmatch(r"\W*|[\w.]+:?\s*", first) is None and first in shown
+       return own or ASSERTION.search(said) is not None or _go_compared(said)
 
 
    def unproven(
@@ -125,7 +184,7 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
        if not failed:
            return "no new test ran, failed without it and passes with it."
        # Any other error may only come from something that the fix brings, unless the bug's script printed the same.
-       if not any(ASSERTION.match(said) or (said and said.splitlines()[0] in shown) for said in failed):
+       if not any(_tells_why(said, shown) for said in failed):
            return "its test fails without it, but not on an assertion or the bug's own error, so nobody can tell why."
        return None
 
@@ -288,7 +347,8 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
    "files": {"type": "object", "additionalProperties": {"type": "string"}},
    ```
 
-   Raise its `behavior_version`. Replace the last line of `run`:
+   Raise its `behavior_version`, now and whenever you change what a yes does here, such as `leftover` below: what was asked
+   before is then closed and asked again. Replace the last line of `run`:
 
    ```python
    done = {"url": written.url, "number": written.number, "pull": None}
@@ -307,6 +367,9 @@ pull request. If no fix holds up, the question says why, and a yes opens the iss
        keep_modes=True,
        draft=True,
        parent=args["commit"],
+       # An earlier try may have left this branch with another fix and no pull request. The new fix goes on top, in place
+       # of it. With commits there by another account than the token's, the call fails.
+       leftover="reset",
    )
    return ToolResult(content=f"Opened {written.url} and {pull.url}", structured=done | {"pull": pull.url})
    ```
@@ -342,17 +405,20 @@ In `tests/test_fix.py`, with the bug and the fake GitHub of the tests you have:
 import asyncio
 import sys
 from html import unescape
+from xml.sax.saxutils import escape, quoteattr
 
 import pytest
 from cayu.approvals import ToolApprovalDecision
+from cayu.connectors.github import GitHubError
 
 from configuration import bug_hunter
 from domain.code import Code
-from domain.fix import difference, problem_with_files
+from domain.fix import difference, ended, problem_with_files, unproven
 from operations.approvals import followed, latest
 from operations.hunt import Hunt
 from planted import bug as planted, files
 from test_agent import NOTHING, REPOSITORY, found, github, push, source, verdict  # noqa: F401
+from tools.bug_issue import OpenBugIssue
 
 pytestmark = pytest.mark.usefixtures("project")
 CODE, TEST = "api/pages.py", "tests/test_pages.py"
@@ -493,6 +559,73 @@ def test_the_commands_own_status_counts_when_it_can_tell(hunt, github, monkeypat
 
     said = hunt(GOOD, then)["fix"]
     assert said.startswith(fix_says) and ("already fails" in said) is ("already fails" in fix_says)
+
+
+GO_EQUAL = "=== RUN   TestNew\n    new_test.go:7: \n        \tError Trace:\t/w/new_test.go:7\n        \tError:      \t{}\n            \t{}\n            \t{}"
+
+
+def report(kind, message, text):
+    said = "" if message is None else f" message={quoteattr(message)}"
+    return ended(f"<all><testcase name='new'><{kind}{said}>{escape(text)}</{kind}></testcase></all>".encode())
+
+
+@pytest.mark.parametrize(
+    ("message", "text", "tells"),
+    [
+        ("assert [3] == [1, 2]", "def test_new():\n>       assert page() == [1, 2]", True),  # pytest
+        ("AttributeError: no first", "    assert page()\n>   assert first()\nE   AttributeError: no first", False),
+        ("expected [ 3 ] to deeply equal [ 1, 2 ]", "\nAssertionError: expected [ 3 ]", True),  # Vitest
+        ("first is not a function", "\nTypeError: first is not a function", False),
+        ("", "\n{\n  stack: 'Error: \\n'", False),
+        (None, "Error: expect(received).toEqual(expected)\n    at Object.toEqual", True),  # Jest
+        (None, "TypeError: first is not a function\n    at Object.first", False),
+        (None, "Error: \nboom\n    at Object.first", False),
+        ("1 == 2", "\n[Error [ERR_TEST_FAILURE]: 1 == 2] {\n  cause: AssertionError [ERR_ASSERTION]: 1 == 2", True),  # Node
+        ("boom", "\n[Error [ERR_TEST_FAILURE]: boom] {\n  cause: Error: boom", False),
+        (" expected: [1, 2]      got: [3]", "Failure/Error: expect(page()).to eq([1, 2])", True),  # RSpec
+        ("undefined method 'first'", "Failure/Error:\n  expect(\n    first()\n  )\n\nNoMethodError:", False),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: got [3], want [1 2]\n--- FAIL: TestNew", True),  # Go
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: fine\n--- FAIL: TestNew\npanic: nil map", False),
+        ("Failed", "=== RUN   TestNew\n--- FAIL: TestNew", False),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: Page() = [3], want [1 2]\n--- FAIL: TestNew", True),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: open a.json: no such file or directory\n--- FAIL", False),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: got error: open a.json: no such file, want nil", False),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: got 1, want 2\n    new_test.go:9: open a.json: no such file or directory", False),
+        ("Failed", "=== RUN   TestNew\n    errors_test.go:7: got 1, want 2", True),
+        ("Failed", "=== RUN   TestNew\n    new_test.go:7: got 1, want 2\npanic: nil map", False),
+        ("Failed", GO_EQUAL.format("Not equal:", "expected: 1", "actual  : 2"), True),  # testify
+        ("Failed", GO_EQUAL.format("Not equal:", "expected: <nil>(<nil>)", "actual  : *fs.PathError"), False),
+        ("Failed", GO_EQUAL.format("Received unexpected error:", "open a.json: no such file or directory", ""), False),
+        ("wrong ==> expected: <1>", "org.opentest4j.AssertionFailedError: wrong ==> expected: <1>\n\tat", True),  # JUnit
+        ("Unexpected exception thrown", "org.opentest4j.AssertionFailedError: Unexpected exception thrown", False),
+        ("ifError got unwanted exception: x", "  cause: AssertionError [ERR_ASSERTION]: ifError got unwanted", False),
+        ("ValueError", "def test_new():\n>   raise ValueError()\nE   ValueError", False),
+        ("\nboom", "java.lang.IllegalStateException: \nboom\n\tat", False),
+        ("\nValueError: page 1 is past the end", "", True),  # The bug's own error, below.
+    ],
+)
+def test_only_an_assertion_or_the_bugs_own_error_says_why_a_test_failed(message, text, tells):
+    printed = "BUG: Error: Failed with {'page': 1}\nValueError: page 1 is past the end"
+    why = unproven({}, report("failure", message, text), ended(b"<all><testcase name='new'/></all>"), printed)
+    assert (why is None) is tells and (tells or "nobody can tell why" in why)
+
+
+def test_a_branch_left_without_a_pull_request_takes_the_new_fix(github):  # noqa: F811
+    asked = {
+        "repository": REPOSITORY, "title": "A bug", "body": "What happens.", "bug": "one", "file": CODE, "function": "",
+        "file_version": "0", "commit": "a" * 40, "fix": "Pages count from one.", "change": "",
+    }  # fmt: skip
+    tool, better = OpenBugIssue(github.client()), FIXED + "# Better.\n"
+
+    async def exercise():
+        github.fail("POST", f"/repos/{REPOSITORY}/pulls", status=403)
+        with pytest.raises(GitHubError):
+            await tool.run(None, asked | {"files": {CODE: FIXED, TEST: TESTED}})
+        await tool.run(None, asked | {"files": {CODE: better, TEST: TESTED}})
+        [pull] = github.repository(REPOSITORY).pulls
+        return await content(github, CODE, pull.head_ref)
+
+    assert asyncio.run(exercise()) == better and opened(github) == (1, 1)
 
 
 def test_nothing_is_replaced_that_isnt_shown():
