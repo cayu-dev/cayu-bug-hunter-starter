@@ -1,10 +1,10 @@
 [project]
 name = "cayu-bug-hunter-starter"
-version = "0.1.1"
+version = "0.1.2"
 description = "An agent that hunts for real bugs in a GitHub repository, tries to disprove each one, and proposes issues for you to approve."
 license = "Apache-2.0"
 requires-python = ">=3.11"
-dependencies = ["cayu[otel,postgres,server]==0.32.0"]
+dependencies = ["cayu[otel,postgres,server]==0.33.0"]
 
 # The test tools are in [dependency-groups].dev, which `uv sync` and `uv run`
 # install by default. This empty extra keeps `uv sync --extra dev` working for
